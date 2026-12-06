@@ -1,0 +1,537 @@
+-- Auto Click + Auto Roll + Claims + Codes + Raid Webhook
+-- For testing your own game. Uses executor-only APIs.
+ 
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UIS = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+local VIM = game:GetService("VirtualInputManager")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+ 
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local WEBHOOK_URL = "PASTE_A_NEW_WEBHOOK_URL_HERE"
+ 
+-- Stop loops and listeners from a previous execution.
+local sharedEnv = (type(getgenv) == "function" and getgenv()) or _G
+if sharedEnv.__AutoClickRollStop then
+    pcall(sharedEnv.__AutoClickRollStop)
+end
+ 
+-- Remove old Rayfield windows.
+for _, container in ipairs({CoreGui, playerGui}) do
+    for _, gui in ipairs(container:GetChildren()) do
+        if gui.Name:lower():find("rayfield", 1, true) then
+            gui:Destroy()
+        end
+    end
+end
+ 
+local loaded, Rayfield = pcall(function()
+    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+end)
+ 
+if not loaded or not Rayfield then
+    error("[Script] Rayfield failed to load: " .. tostring(Rayfield))
+end
+ 
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local RollEvent = Remotes:WaitForChild("Roll")
+local ClaimEvent = Remotes:WaitForChild("Claim")
+local CodeEvent = Remotes:WaitForChild("Code")
+ 
+local state = {
+    antiAfkEnabled = true,
+    antiAfkGen = 0,
+ 
+    rollEnabled = false,
+    rollInterval = 1,
+    rollGen = 0,
+}
+ 
+local connections = {}
+ 
+sharedEnv.__AutoClickRollStop = function()
+    state.antiAfkEnabled = false
+    state.antiAfkGen += 1
+    state.rollEnabled = false
+    state.rollGen += 1
+ 
+    for _, connection in ipairs(connections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+end
+ 
+-- Request offline twice, then each milestone once per execution.
+task.spawn(function()
+    for attempt = 1, 2 do
+        local ok, result = pcall(function()
+            return ClaimEvent:InvokeServer("offline")
+        end)
+ 
+        if ok then
+            print("[Claim] Offline request", attempt, "response:", result)
+        else
+            warn("[Claim] Offline request", attempt, "failed:", result)
+        end
+ 
+        task.wait(0.25)
+    end
+ 
+    for _, milestone in ipairs({
+        "own80",
+        "own64",
+        "own56",
+        "own48",
+        "own32",
+        "own16",
+        "own8",
+    }) do
+        local ok, result = pcall(function()
+            return ClaimEvent:InvokeServer("milestone", milestone)
+        end)
+ 
+        if ok then
+            print("[Claim] Milestone", milestone, "response:", result)
+        else
+            warn("[Claim] Milestone", milestone, "failed:", result)
+        end
+ 
+        task.wait(0.25)
+    end
+end)
+ 
+-- Redeem each code once per execution, 0.5 seconds apart.
+task.spawn(function()
+    local codes = {
+        "10KCCU",
+        "20KCCU",
+        "30KCCU",
+        "40KCCU",
+        "50KCCU",
+        "60KCCU",
+        "70KCCU",
+        "80KCCU",
+        "90KCCU",
+        "100KCCU",
+    }
+ 
+    for _, code in ipairs(codes) do
+        local ok, result = pcall(function()
+            return CodeEvent:InvokeServer(code)
+        end)
+ 
+        if ok then
+            print("[Codes] Redeemed", code, "response:", result)
+        else
+            warn("[Codes] Failed", code, ":", result)
+        end
+ 
+        task.wait(2)
+    end
+end)
+ 
+local function mouseIsOverRayfield()
+    local mouse = UIS:GetMouseLocation()
+ 
+    for _, object in ipairs(
+        GuiService:GetGuiObjectsAtPosition(mouse.X, mouse.Y)
+    ) do
+        local ancestor = object
+ 
+        while ancestor do
+            if ancestor.Name:lower():find("rayfield", 1, true) then
+                return true
+            end
+            ancestor = ancestor.Parent
+        end
+    end
+ 
+    return false
+end
+ 
+local function clickOnce()
+    if mouseIsOverRayfield() then
+        return
+    end
+ 
+    local mouse = UIS:GetMouseLocation()
+    VIM:SendMouseButtonEvent(mouse.X, mouse.Y, 0, true, game, 1)
+    VIM:SendMouseButtonEvent(mouse.X, mouse.Y, 0, false, game, 1)
+end
+ 
+local function pressSpace()
+    VIM:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+    task.wait(0.1)
+    VIM:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+end
+ 
+local function startAntiAfk()
+    state.antiAfkGen += 1
+    local myGeneration = state.antiAfkGen
+ 
+    task.spawn(function()
+        local ok, err = pcall(clickOnce)
+        if not ok then
+            warn("[AntiAFK] Click failed:", err)
+        end
+ 
+        local elapsed = 0
+        while state.antiAfkEnabled and state.antiAfkGen == myGeneration do
+            task.wait(1)
+            elapsed += 1
+ 
+            if elapsed >= 300 then
+                elapsed = 0
+ 
+                local spaceOk, spaceErr = pcall(pressSpace)
+                if not spaceOk then
+                    warn("[AntiAFK] Space press failed:", spaceErr)
+                end
+            end
+        end
+    end)
+end
+ 
+local function startRollLoop()
+    state.rollGen += 1
+    local myGeneration = state.rollGen
+ 
+    task.spawn(function()
+        while state.rollEnabled and state.rollGen == myGeneration do
+            local ok, err = pcall(function()
+                RollEvent:InvokeServer(
+                    50,
+                    "cloverrivals",
+                    nil,
+                    nil,
+                    "normal"
+                )
+            end)
+ 
+            if not ok then
+                warn("[AutoRoll] Roll failed:", err)
+            end
+ 
+            task.wait(state.rollInterval)
+        end
+    end)
+end
+ 
+local function getRequestFunction()
+    if syn and type(syn.request) == "function" then
+        return syn.request
+    end
+    if http and type(http.request) == "function" then
+        return http.request
+    end
+    if type(http_request) == "function" then
+        return http_request
+    end
+    if type(request) == "function" then
+        return request
+    end
+    return nil
+end
+ 
+local function sendWebhook(stageTime, rewards)
+    if WEBHOOK_URL == ""
+        or WEBHOOK_URL == "PASTE_A_NEW_WEBHOOK_URL_HERE" then
+        return false, "Set WEBHOOK_URL to your new webhook URL first."
+    end
+ 
+    local requestFunction = getRequestFunction()
+    if not requestFunction then
+        return false, "This executor has no supported HTTP request function."
+    end
+ 
+    local payload = {
+        embeds = {{
+            title = "Raid / Stage Completed",
+            color = 0x00FF88,
+            fields = {
+                {
+                    name = "Time and Stage",
+                    value = stageTime ~= "" and stageTime or "Not detected",
+                    inline = false,
+                },
+                {
+                    name = "Rewards",
+                    value = rewards ~= "" and rewards or "No reward text detected",
+                    inline = false,
+                },
+            },
+            footer = {
+                text = "Player: " .. player.Name
+                    .. " • " .. os.date("%Y-%m-%d %H:%M:%S"),
+            },
+        }},
+    }
+ 
+    local ok, response = pcall(function()
+        return requestFunction({
+            Url = WEBHOOK_URL,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json",
+            },
+            Body = HttpService:JSONEncode(payload),
+        })
+    end)
+ 
+    if not ok then
+        return false, tostring(response)
+    end
+ 
+    local statusCode = response and (response.StatusCode or response.Status)
+    local success = response and (
+        response.Success
+        or (
+            type(statusCode) == "number"
+            and statusCode >= 200
+            and statusCode < 300
+        )
+    )
+ 
+    if success then
+        return true, "Webhook request succeeded."
+    end
+ 
+    return false, "Webhook request failed. HTTP status: " .. tostring(statusCode)
+end
+ 
+local function collectRaidResults(raidResult)
+    local lines = {}
+    local seen = {}
+ 
+    local ignored = {
+        ["STOP AUTO"] = true,
+        ["REPLAY"] = true,
+        ["LEAVE"] = true,
+    }
+ 
+    for _, item in ipairs(raidResult:GetDescendants()) do
+        if item:IsA("TextLabel") and item.Visible and item.Text ~= "" then
+            if not ignored[item.Text] and not seen[item.Text] then
+                seen[item.Text] = true
+                table.insert(lines, "• " .. item.Text)
+            end
+        end
+    end
+ 
+    return table.concat(lines, "\n")
+end
+ 
+local Window = Rayfield:CreateWindow({
+    Name = "Auto Click + Roll",
+    LoadingTitle = "Auto Click + Roll",
+    LoadingSubtitle = "Anti-AFK and raid reports",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "AutoClickRoll",
+        FileName = "Settings_" .. tostring(player.UserId),
+    },
+    KeySystem = false,
+})
+ 
+local AntiAfkTab = Window:CreateTab("Anti-AFK", 4483362458)
+ 
+local AntiAfkToggle = AntiAfkTab:CreateToggle({
+    Name = "Enable Anti-AFK",
+    CurrentValue = true,
+    Flag = "AntiAfkEnabled",
+    Callback = function(enabled)
+        print("[AntiAFK] Toggle:", enabled)
+ 
+        state.antiAfkEnabled = enabled
+        if enabled then
+            startAntiAfk()
+        else
+            state.antiAfkGen += 1
+        end
+    end,
+})
+ 
+local RollTab = Window:CreateTab("Auto Roll", 4483362458)
+ 
+RollTab:CreateSlider({
+    Name = "Roll Cooldown",
+    Range = {1, 60},
+    Increment = 1,
+    Suffix = "s",
+    CurrentValue = 1,
+    Flag = "RollIntervalV2",
+    Callback = function(value)
+        state.rollInterval = value
+    end,
+})
+ 
+local RollToggle = RollTab:CreateToggle({
+    Name = "Enable Auto Roll",
+    CurrentValue = true,
+    Flag = "RollEnabledV2",
+    Callback = function(enabled)
+        print("[AutoRoll] Toggle:", enabled)
+ 
+        state.rollEnabled = enabled
+        if enabled then
+            startRollLoop()
+        else
+            state.rollGen += 1
+        end
+    end,
+})
+ 
+local WebhookTab = Window:CreateTab("Webhook", 4483362458)
+ 
+WebhookTab:CreateButton({
+    Name = "Send Test Webhook",
+    Callback = function()
+        local ok, message = sendWebhook(
+            "Test message",
+            "Test report from " .. player.Name
+        )
+ 
+        if ok then
+            print("[Webhook] Test sent successfully.")
+        else
+            warn("[Webhook] Test failed:", message)
+        end
+    end,
+})
+ 
+-- Watch the raid result UI.
+task.spawn(function()
+    local rollBrawl = playerGui:WaitForChild("RollBrawl", 15)
+    local hud = rollBrawl and rollBrawl:WaitForChild("HUD", 15)
+    local raidResult = hud and hud:WaitForChild("RaidResult", 15)
+ 
+    if not raidResult then
+        warn("[Webhook] Could not find PlayerGui.RollBrawl.HUD.RaidResult.")
+        return
+    end
+ 
+    local lastTimeText = ""
+    local lastReportSignature = nil
+    local reportGeneration = 0
+    local watchedVisibility = {}
+ 
+    local function effectivelyVisible(instance)
+        local current = instance
+ 
+        while current do
+            if current:IsA("GuiObject") and not current.Visible then
+                return false
+            end
+            if current:IsA("ScreenGui") and not current.Enabled then
+                return false
+            end
+            current = current.Parent
+        end
+ 
+        return true
+    end
+ 
+    local function scheduleReport()
+        if not effectivelyVisible(raidResult) then
+            lastReportSignature = nil
+            return
+        end
+ 
+        reportGeneration += 1
+        local thisGeneration = reportGeneration
+ 
+        task.delay(1.5, function()
+            if thisGeneration ~= reportGeneration
+                or not effectivelyVisible(raidResult) then
+                return
+            end
+ 
+            local rewards = collectRaidResults(raidResult)
+            local signature = lastTimeText .. "\n" .. rewards
+ 
+            if signature == lastReportSignature then
+                return
+            end
+ 
+            lastReportSignature = signature
+ 
+            local ok, message = sendWebhook(lastTimeText, rewards)
+            if ok then
+                print("[Webhook] Stage report sent.")
+            else
+                warn("[Webhook] Stage report failed:", message)
+            end
+        end)
+    end
+ 
+    local function watchVisibility(instance)
+        if watchedVisibility[instance] then
+            return
+        end
+        watchedVisibility[instance] = true
+ 
+        if instance:IsA("GuiObject") then
+            table.insert(connections,
+                instance:GetPropertyChangedSignal("Visible"):Connect(scheduleReport))
+        elseif instance:IsA("ScreenGui") then
+            table.insert(connections,
+                instance:GetPropertyChangedSignal("Enabled"):Connect(scheduleReport))
+        end
+    end
+ 
+    local current = raidResult
+    while current do
+        watchVisibility(current)
+        current = current.Parent
+    end
+ 
+    local function watchText(object)
+        if object:IsA("TextLabel") or object:IsA("TextButton") then
+            table.insert(connections,
+                object:GetPropertyChangedSignal("Text"):Connect(scheduleReport))
+        end
+    end
+ 
+    for _, object in ipairs(raidResult:GetDescendants()) do
+        watchText(object)
+    end
+ 
+    table.insert(connections, raidResult.DescendantAdded:Connect(function(object)
+        watchText(object)
+        scheduleReport()
+    end))
+ 
+    table.insert(connections, hud.DescendantAdded:Connect(function(object)
+        if object:IsA("TextLabel")
+            and object.Parent
+            and object.Parent.Name == "Toasts"
+            and string.find(object.Text, ":", 1, true) then
+            lastTimeText = object.Text
+            scheduleReport()
+        end
+    end))
+ 
+    scheduleReport()
+    print("[Webhook] Raid result monitoring is active.")
+end)
+ 
+-- Load this account's settings, then start features based on restored toggle values.
+Rayfield:LoadConfiguration()
+ 
+task.defer(function()
+    if AntiAfkToggle.CurrentValue then
+        state.antiAfkEnabled = true
+        startAntiAfk()
+    end
+ 
+    if RollToggle.CurrentValue then
+        state.rollEnabled = true
+        startRollLoop()
+    end
+end)
+ 
+print("[AutoClick+Roll] Loaded")
