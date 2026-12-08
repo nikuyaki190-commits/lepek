@@ -11,8 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
  
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
-local WEBHOOK_URL = "https://discord.com/api/webhooks/1302682042756104193/42fJiChh7D-2XA_tHn0rwWuQx7FPrEhg_Qw1cCJPjLvHBzPZkBvRGKUc-SlKVn2B2ics"
- 
+local WEBHOOK_URL = ""
 -- Stop loops and listeners from a previous execution.
 local sharedEnv = (type(getgenv) == "function" and getgenv()) or _G
 if sharedEnv.__AutoClickRollStop then
